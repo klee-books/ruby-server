@@ -1,0 +1,30 @@
+{
+  "name": "ruby-server",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test.js",
+    "build": "vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/klee-books/ruby-server.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/klee-books/ruby-server/issues"
+  },
+  "homepage": "https://github.com/klee-books/ruby-server#readme",
+  "type": "module",
+  "dependencies": {
+    "@bytecodealliance/preview1-shim": "^0.0.1",
+    "@ruby/4.0-wasm-wasi": "^2.11.3",
+    "@ruby/wasm-wasi": "^2.11.3"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}

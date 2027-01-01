@@ -1,0 +1,1 @@
+export { initialize } from "./src/ruby-server.js";
