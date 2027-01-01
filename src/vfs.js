@@ -17,7 +17,8 @@ function joinPath(directory, name) {
 }
 
 export class KleeVFSAdapter {
-    constructor() {
+    constructor(vfs) {
+        this.vfs = vfs;
         this.inodes = new Map();
         this.nextInode = 1n;
     }
@@ -31,7 +32,11 @@ export class KleeVFSAdapter {
     }
 
     getRoot(vfs) {
-        return new DirectoryNode(this, vfs, ".");
+        return new DirectoryNode(
+            this,
+            vfs ?? this.vfs,
+            "."
+        );
     }
 }
 
@@ -322,7 +327,7 @@ class FileNode {
 }
 
 export function mountVFS(vfs) {
-    const adapter = new KleeVFSAdapter();
+    const adapter = new KleeVFSAdapter(vfs);
 
     return {
         adapter,
