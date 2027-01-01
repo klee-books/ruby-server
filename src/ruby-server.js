@@ -1,3 +1,5 @@
+import { mountVFS } from "./vfs.js";
+
 export async function initialize(filepath, vfs) {
     if (vfs === null) {
         const unavailable = () => {
