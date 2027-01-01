@@ -32,11 +32,18 @@ export class KleeVFSAdapter {
     }
 
     getRoot(vfs) {
-        return new DirectoryNode(
-            this,
-            vfs ?? this.vfs,
-            "."
-        );
+        console.log("KleeVFSAdapter.getRoot:", {
+            capability: vfs,
+            adapterVFS: this.vfs
+        });
+
+        const root = vfs ?? this.vfs;
+
+        if (!root) {
+            throw new Error("KleeVFSAdapter received a null VFS");
+        }
+
+        return new DirectoryNode(this, root, ".");
     }
 }
 
@@ -48,6 +55,12 @@ class DirectoryNode {
         this.adapter = adapter;
         this.backend = adapter;
         this.vfs = vfs;
+        if (!vfs) {
+        console.error("DirectoryNode received null VFS:", {
+            path,
+            adapterVFS: adapter.vfs
+        });
+    }
         this.path = path;
     }
 
