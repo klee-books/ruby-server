@@ -42,6 +42,12 @@ async function loadRubyModule() {
 }
 
 export async function initialize(filepath, vfs) {
+    console.log("Ruby initialize:", {
+    filepath,
+    vfs,
+    isNull: vfs === null,
+    isUndefined: vfs === undefined
+});
     const stdout = [];
     const stderr = [];
 
