@@ -130,7 +130,6 @@ export async function initialize(filepath, vfs) {
     }
 
     try {
-        // Mount the Klee VFS into Ruby's WASI filesystem.
         const { filesystem } = mountVFS(vfs);
 
         const wasi = new WASIShim({
@@ -145,7 +144,6 @@ export async function initialize(filepath, vfs) {
             }
         });
 
-        // Initialize the Ruby runtime.
         const module = await loadRubyModule();
 
         const wasip1 = {
@@ -161,10 +159,11 @@ export async function initialize(filepath, vfs) {
             wasip1
         });
 
-        // Set the working directory to the mounted Klee VFS.
         vm.eval('Dir.chdir("/klee")');
 
-        // Execute the document Klee opened.
+        // Create a shared binding for the document and REPL.
+        vm.eval("$_klee_binding = TOPLEVEL_BINDING");
+
         const rubyFilepath = filepath.startsWith("/")
             ? filepath
             : `./${filepath}`;
@@ -172,7 +171,10 @@ export async function initialize(filepath, vfs) {
         let initializationResult;
 
         try {
-            vm.eval(`load(${JSON.stringify(rubyFilepath)})`);
+            vm.eval(
+                `eval(File.read(${JSON.stringify(rubyFilepath)}), ` +
+                `$_klee_binding, ${JSON.stringify(rubyFilepath)})`
+            );
 
             initializationResult = {
                 result: takeOutput(),
@@ -189,7 +191,10 @@ export async function initialize(filepath, vfs) {
 
         async function execute(line) {
             try {
-                const value = vm.eval(line).toString();
+                const value = vm.eval(
+                    `eval(${JSON.stringify(line)}, $_klee_binding)`
+                ).toString();
+
                 const output = takeOutput();
 
                 return {
