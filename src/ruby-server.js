@@ -58,6 +58,34 @@ function decode(chunks) {
     return new TextDecoder().decode(bytes);
 }
 
+function makeDiagnostic(error, fallbackFile) {
+    const details = [
+        error.message ?? String(error),
+        error.stack ?? ""
+    ].join("\n");
+
+    const location = details.match(
+        /(?:^|\n)([^:\n]+\.rb):(\d+)(?::|\b)/
+    );
+
+    return {
+        errorCode: "RUBY_ERROR",
+        message: error.message ?? String(error),
+        explanation: error.stack ?? "",
+        sourceFile: location
+            ? location[1].replace(/^\.\//, "")
+            : fallbackFile,
+        startLine: location
+            ? Number(location[2])
+            : 1,
+        startPosition: 1,
+        endLine: location
+            ? Number(location[2])
+            : 1,
+        endPosition: 1
+    };
+}
+
 export async function initialize(filepath, vfs) {
     // Klee requests syntax-only initialization with a null VFS.
     if (vfs === null) {
@@ -91,7 +119,18 @@ export async function initialize(filepath, vfs) {
     const stdout = [];
     const stderr = [];
 
+    function takeOutput() {
+        const output = decode(stdout);
+        const errors = decode(stderr);
+
+        stdout.length = 0;
+        stderr.length = 0;
+
+        return output + errors;
+    }
+
     try {
+        // Mount the Klee VFS into Ruby's WASI filesystem.
         const { filesystem } = mountVFS(vfs);
 
         const wasi = new WASIShim({
@@ -106,6 +145,7 @@ export async function initialize(filepath, vfs) {
             }
         });
 
+        // Initialize the Ruby runtime.
         const module = await loadRubyModule();
 
         const wasip1 = {
@@ -121,16 +161,30 @@ export async function initialize(filepath, vfs) {
             wasip1
         });
 
+        // Set the working directory to the mounted Klee VFS.
         vm.eval('Dir.chdir("/klee")');
 
-        function takeOutput() {
-            const output = decode(stdout);
-            const errors = decode(stderr);
+        // Execute the document Klee opened.
+        const rubyFilepath = filepath.startsWith("/")
+            ? filepath
+            : `./${filepath}`;
 
-            stdout.length = 0;
-            stderr.length = 0;
+        let initializationResult;
 
-            return output + errors;
+        try {
+            vm.eval(`load(${JSON.stringify(rubyFilepath)})`);
+
+            initializationResult = {
+                result: takeOutput(),
+                errorReport: []
+            };
+        } catch (error) {
+            initializationResult = {
+                result: takeOutput(),
+                errorReport: [
+                    makeDiagnostic(error, filepath)
+                ]
+            };
         }
 
         async function execute(line) {
@@ -151,12 +205,9 @@ export async function initialize(filepath, vfs) {
         }
 
         return {
-            errorReport: [],
+            errorReport: initializationResult.errorReport,
 
-            initializationResult: {
-                result: "",
-                errorReport: []
-            },
+            initializationResult,
 
             async do(line) {
                 return execute(line);
@@ -171,22 +222,13 @@ export async function initialize(filepath, vfs) {
             }
         };
     } catch (error) {
-        const diagnostic = {
-            errorCode: "RUBY_INITIALIZATION_ERROR",
-            message: error.message,
-            explanation: error.stack ?? "",
-            sourceFile: null,
-            startLine: 1,
-            startPosition: 1,
-            endLine: 1,
-            endPosition: 1
-        };
+        const diagnostic = makeDiagnostic(error, filepath);
 
         return {
             errorReport: [diagnostic],
 
             initializationResult: {
-                result: "",
+                result: takeOutput(),
                 errorReport: [diagnostic]
             },
 
