@@ -1,6 +1,65 @@
+import { RubyVM } from "@ruby/wasm-wasi";
+import { WASIShim } from "@bytecodealliance/preview1-shim";
+
 import { mountVFS } from "./vfs.js";
 
+async function loadRubyModule() {
+    // Node.js: load the WASM binary from node_modules.
+    if (
+        typeof process !== "undefined" &&
+        process.versions?.node
+    ) {
+        const { createRequire } = await import("node:module");
+        const { readFile } = await import("node:fs/promises");
+
+        const require = createRequire(import.meta.url);
+
+        const binary = await readFile(
+            require.resolve(
+                "@ruby/4.0-wasm-wasi/dist/ruby.wasm"
+            )
+        );
+
+        return WebAssembly.compile(binary);
+    }
+
+    // Browser: let Vite resolve the WASM asset URL.
+    const { default: wasmUrl } = await import(
+        "@ruby/4.0-wasm-wasi/dist/ruby.wasm?url"
+    );
+
+    const response = await fetch(wasmUrl);
+
+    if (!response.ok) {
+        throw new Error(
+            `Unable to load Ruby WASM: ${response.status}`
+        );
+    }
+
+    return WebAssembly.compile(
+        await response.arrayBuffer()
+    );
+}
+
+function decode(chunks) {
+    const length = chunks.reduce(
+        (total, chunk) => total + chunk.length,
+        0
+    );
+
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+    }
+
+    return new TextDecoder().decode(bytes);
+}
+
 export async function initialize(filepath, vfs) {
+    // Klee requests syntax-only initialization with a null VFS.
     if (vfs === null) {
         const unavailable = () => {
             throw new Error(
@@ -65,17 +124,8 @@ export async function initialize(filepath, vfs) {
         vm.eval('Dir.chdir("/klee")');
 
         function takeOutput() {
-            const output = new TextDecoder().decode(
-                Buffer.concat(
-                    stdout.map(bytes => Buffer.from(bytes))
-                )
-            );
-
-            const errors = new TextDecoder().decode(
-                Buffer.concat(
-                    stderr.map(bytes => Buffer.from(bytes))
-                )
-            );
+            const output = decode(stdout);
+            const errors = decode(stderr);
 
             stdout.length = 0;
             stderr.length = 0;
