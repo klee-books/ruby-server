@@ -161,6 +161,8 @@ export async function initialize(filepath, vfs) {
             wasip1
         });
 
+        vm.eval('require "js"');
+
         vm.eval('Dir.chdir("/klee")');
 
         // Establish the shared binding used by the document and REPL.
