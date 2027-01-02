@@ -166,9 +166,6 @@ export async function initialize(filepath, vfs) {
         // Establish the shared binding used by the document and REPL.
         vm.eval("$_klee_binding = TOPLEVEL_BINDING");
 
-        // Load JSON for structured exception reporting.
-        vm.eval('require "json"');
-
         function evaluate(source, filename, readFile = false) {
             const sourceExpression = readFile
                 ? `File.read(${JSON.stringify(source)})`
@@ -184,56 +181,69 @@ export async function initialize(filepath, vfs) {
                         ${JSON.stringify(filename)}
                     )
 
-                    JSON.generate({
-                        "success" => true,
-                        "value" => _klee_value.nil? ? "" : _klee_value.to_s
-                    })
+                    $klee_error = nil
+                    $klee_error_location = nil
+                    $klee_result = _klee_value.nil? ? "" : _klee_value.to_s
+
+                    true
                 rescue Exception => _klee_error
-                    _klee_location =
+                    $klee_error_location =
                         _klee_error.backtrace_locations&.first
 
-                    _klee_source_file =
-                        _klee_location&.path ||
-                        (
-                            _klee_error.respond_to?(:path) ?
-                            _klee_error.path : nil
-                        )
-
-                    _klee_line =
-                        _klee_location&.lineno ||
-                        (
-                            _klee_error.respond_to?(:lineno) ?
-                            _klee_error.lineno : nil
-                        )
-
-                    JSON.generate({
-                        "success" => false,
-                        "error_class" => _klee_error.class.name,
-                        "message" => _klee_error.message,
-                        "source_file" => _klee_source_file,
-                        "line" => _klee_line
-                    })
+                    false
                 end
             `;
 
-            const response = JSON.parse(
-                vm.eval(code).toString()
-            );
-
+            const success = vm.eval(code).toString() === "true";
             const output = takeOutput();
 
-            if (response.success) {
+            if (success) {
+                const value = vm.eval("$klee_result").toString();
+
                 return {
-                    result: output + response.value,
+                    result: output + (value === "nil" ? "" : value),
                     errorReport: []
                 };
             }
 
+            const errorClass = vm.eval(
+                "$klee_error.class.name"
+            ).toString();
+
+            const message = vm.eval(
+                "$klee_error.message"
+            ).toString();
+
+            const sourceFile = vm.eval(`
+                (
+                    $klee_error_location&.path ||
+                    (
+                        $klee_error.respond_to?(:path) ?
+                        $klee_error.path : ""
+                    )
+                ).to_s
+            `).toString();
+
+            const line = Number(vm.eval(`
+                (
+                    $klee_error_location&.lineno ||
+                    (
+                        $klee_error.respond_to?(:lineno) ?
+                        $klee_error.lineno : 1
+                    )
+                ).to_s
+            `).toString()) || 1;
+
+            const diagnostic = makeDiagnostic({
+                error_class: errorClass,
+                message,
+                source_file: sourceFile,
+                line
+            });
+
             return {
                 result: output,
-                errorReport: [
-                    makeDiagnostic(response)
-                ]
+                errorReport: [diagnostic]
             };
         }
 
