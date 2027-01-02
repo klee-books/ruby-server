@@ -58,30 +58,52 @@ function decode(chunks) {
     return new TextDecoder().decode(bytes);
 }
 
-function makeDiagnostic(error, fallbackFile) {
-    const details = [
-        error.message ?? String(error),
-        error.stack ?? ""
-    ].join("\n");
+function makeDiagnostic(error, fallbackFile = null) {
+    const raw = String(error.message ?? error);
 
-    const location = details.match(
-        /(?:^|\n)([^:\n]+\.rb):(\d+)(?::|\b)/
+    const location = raw.match(
+        /^(.+?):(\d+):in ['"][^'"]*['"]:\s*/
     );
 
+    const exceptionClass = raw.match(
+        /\s+\(([A-Z][A-Za-z0-9_:]*(?:Error|Exception))\)/
+    );
+
+    let message = location
+        ? raw.slice(location[0].length)
+        : raw.split(/\r?\n/, 1)[0];
+
+    // Remove the exception class and subsequent backtrace material.
+    if (exceptionClass) {
+        message = message.slice(0, exceptionClass.index);
+    }
+
+    message = message.trim();
+
+    let sourceFile = fallbackFile;
+    let line = 1;
+
+    if (location) {
+        const filename = location[1];
+
+        line = Number(location[2]);
+
+        sourceFile =
+            filename === "=stdin" || filename.startsWith("(eval")
+                ? null
+                : filename.replace(/^\.\//, "");
+    }
+
     return {
-        errorCode: "RUBY_ERROR",
-        message: error.message ?? String(error),
-        explanation: error.stack ?? "",
-        sourceFile: location
-            ? location[1].replace(/^\.\//, "")
-            : fallbackFile,
-        startLine: location
-            ? Number(location[2])
-            : 1,
+        errorCode: exceptionClass
+            ? exceptionClass[1].toUpperCase()
+            : "RUBY_ERROR",
+        message,
+        explanation: "",
+        sourceFile,
+        startLine: line,
         startPosition: 1,
-        endLine: location
-            ? Number(location[2])
-            : 1,
+        endLine: line,
         endPosition: 1
     };
 }
@@ -190,7 +212,7 @@ export async function initialize(filepath, vfs) {
         async function execute(line) {
             try {
                 const value = vm.eval(
-                    `eval(${JSON.stringify(line)}, $_klee_binding)`
+                    `eval(${JSON.stringify(line)}, $_klee_binding, "=stdin")`
                 ).toString();
 
                 const output = takeOutput();
@@ -201,8 +223,10 @@ export async function initialize(filepath, vfs) {
                 };
             } catch (error) {
                 return {
-                    result: takeOutput() + error.message,
-                    errorReport: []
+                    result: takeOutput(),
+                    errorReport: [
+                        makeDiagnostic(error)
+                    ]
                 };
             }
         }
