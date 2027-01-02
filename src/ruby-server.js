@@ -1,5 +1,6 @@
 import { RubyVM } from "@ruby/wasm-wasi";
 import { WASIShim } from "@bytecodealliance/preview1-shim";
+
 import { mountVFS } from "./vfs.js";
 import { highlight } from "./ruby-highlighter.js";
 
@@ -58,49 +59,30 @@ function decode(chunks) {
     return new TextDecoder().decode(bytes);
 }
 
-function makeDiagnostic(error, fallbackFile = null) {
-    const raw = String(error.message ?? error);
+function makeDiagnostic(error) {
+    let sourceFile = error.source_file ?? null;
 
-    const location = raw.match(
-        /^(.+?):(\d+):in ['"][^'"]*['"]:\s*/
-    );
-
-    const exceptionClass = raw.match(
-        /\s+\(([A-Z][A-Za-z0-9_:]*(?:Error|Exception))\)/
-    );
-
-    let message = location
-        ? raw.slice(location[0].length)
-        : raw.split(/\r?\n/, 1)[0];
-
-    // Remove the exception class and subsequent backtrace material.
-    if (exceptionClass) {
-        message = message.slice(0, exceptionClass.index);
+    if (
+        sourceFile === "=stdin" ||
+        sourceFile?.startsWith("(eval")
+    ) {
+        sourceFile = null;
+    } else if (sourceFile) {
+        sourceFile = sourceFile.replace(/^\.\//, "");
     }
 
-    message = message.trim();
-
-    let sourceFile = fallbackFile;
-    let line = 1;
-
-    if (location) {
-        const filename = location[1];
-
-        line = Number(location[2]);
-
-        sourceFile =
-            filename === "=stdin" || filename.startsWith("(eval")
-                ? null
-                : filename.replace(/^\.\//, "");
-    }
+    const line = Number(error.line) || 1;
 
     return {
-        errorCode: exceptionClass
-            ? exceptionClass[1].toUpperCase()
+        errorCode: error.error_class
+            ? error.error_class.toUpperCase()
             : "RUBY_ERROR",
-        message,
+
+        message: error.message,
         explanation: "",
+
         sourceFile,
+
         startLine: line,
         startPosition: 1,
         endLine: line,
@@ -128,7 +110,7 @@ export async function initialize(filepath, vfs) {
             do: unavailable,
             say: unavailable,
 
-            highlight,
+            highlight
         };
     }
 
@@ -181,54 +163,93 @@ export async function initialize(filepath, vfs) {
 
         vm.eval('Dir.chdir("/klee")');
 
-        // Create a shared binding for the document and REPL.
+        // Establish the shared binding used by the document and REPL.
         vm.eval("$_klee_binding = TOPLEVEL_BINDING");
 
-        const rubyFilepath = filepath.startsWith("/")
-            ? filepath
-            : `./${filepath}`;
+        // Load JSON for structured exception reporting.
+        vm.eval('require "json"');
 
-        let initializationResult;
+        function evaluate(source, filename, readFile = false) {
+            const sourceExpression = readFile
+                ? `File.read(${JSON.stringify(source)})`
+                : JSON.stringify(source);
 
-        try {
-            vm.eval(
-                `eval(File.read(${JSON.stringify(rubyFilepath)}), ` +
-                `$_klee_binding, ${JSON.stringify(rubyFilepath)})`
+            const code = `
+                begin
+                    _klee_source = ${sourceExpression}
+
+                    _klee_value = eval(
+                        _klee_source,
+                        $_klee_binding,
+                        ${JSON.stringify(filename)}
+                    )
+
+                    JSON.generate({
+                        "success" => true,
+                        "value" => _klee_value.nil? ? "" : _klee_value.to_s
+                    })
+                rescue Exception => _klee_error
+                    _klee_location =
+                        _klee_error.backtrace_locations&.first
+
+                    _klee_source_file =
+                        _klee_location&.path ||
+                        (
+                            _klee_error.respond_to?(:path) ?
+                            _klee_error.path : nil
+                        )
+
+                    _klee_line =
+                        _klee_location&.lineno ||
+                        (
+                            _klee_error.respond_to?(:lineno) ?
+                            _klee_error.lineno : nil
+                        )
+
+                    JSON.generate({
+                        "success" => false,
+                        "error_class" => _klee_error.class.name,
+                        "message" => _klee_error.message,
+                        "source_file" => _klee_source_file,
+                        "line" => _klee_line
+                    })
+                end
+            `;
+
+            const response = JSON.parse(
+                vm.eval(code).toString()
             );
 
-            initializationResult = {
-                result: takeOutput(),
-                errorReport: []
-            };
-        } catch (error) {
-            initializationResult = {
-                result: takeOutput(),
+            const output = takeOutput();
+
+            if (response.success) {
+                return {
+                    result: output + response.value,
+                    errorReport: []
+                };
+            }
+
+            return {
+                result: output,
                 errorReport: [
-                    makeDiagnostic(error, filepath)
+                    makeDiagnostic(response)
                 ]
             };
         }
 
+        // Execute the document Klee opened.
+        const rubyFilepath = filepath.startsWith("/")
+            ? filepath
+            : `./${filepath}`;
+
+        const initializationResult = evaluate(
+            rubyFilepath,
+            rubyFilepath,
+            true
+        );
+
         async function execute(line) {
-            try {
-                const value = vm.eval(
-                    `eval(${JSON.stringify(line)}, $_klee_binding, "=stdin")`
-                ).toString();
-
-                const output = takeOutput();
-
-                return {
-                    result: output + (value === "nil" ? "" : value),
-                    errorReport: []
-                };
-            } catch (error) {
-                return {
-                    result: takeOutput(),
-                    errorReport: [
-                        makeDiagnostic(error)
-                    ]
-                };
-            }
+            return evaluate(line, "=stdin");
         }
 
         return {
@@ -244,10 +265,19 @@ export async function initialize(filepath, vfs) {
                 return execute(line);
             },
 
-            highlight,
+            highlight
         };
     } catch (error) {
-        const diagnostic = makeDiagnostic(error, filepath);
+        const diagnostic = {
+            errorCode: "RUBY_INITIALIZATION_ERROR",
+            message: error.message,
+            explanation: error.stack ?? "",
+            sourceFile: null,
+            startLine: 1,
+            startPosition: 1,
+            endLine: 1,
+            endPosition: 1
+        };
 
         return {
             errorReport: [diagnostic],
@@ -265,9 +295,7 @@ export async function initialize(filepath, vfs) {
                 throw error;
             },
 
-            highlight(source) {
-                return source;
-            }
+            highlight
         };
     }
 }
