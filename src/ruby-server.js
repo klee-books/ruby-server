@@ -181,69 +181,53 @@ export async function initialize(filepath, vfs) {
                         ${JSON.stringify(filename)}
                     )
 
-                    $klee_error = nil
-                    $klee_error_location = nil
-                    $klee_result = _klee_value.nil? ? "" : _klee_value.to_s
-
-                    true
+                    {
+                        "success" => true,
+                        "value" => _klee_value.nil? ? "" : _klee_value.to_s
+                    }
                 rescue Exception => _klee_error
-                    $klee_error_location =
+                    _klee_location =
                         _klee_error.backtrace_locations&.first
 
-                    false
+                    _klee_source_file =
+                        _klee_location&.path ||
+                        (
+                            _klee_error.respond_to?(:path) ?
+                            _klee_error.path : nil
+                        )
+
+                    _klee_line =
+                        _klee_location&.lineno ||
+                        (
+                            _klee_error.respond_to?(:lineno) ?
+                            _klee_error.lineno : 1
+                        )
+
+                    {
+                        "success" => false,
+                        "error_class" => _klee_error.class.name,
+                        "message" => _klee_error.message,
+                        "source_file" => _klee_source_file,
+                        "line" => _klee_line
+                    }
                 end
             `;
 
-            const success = vm.eval(code).toString() === "true";
+            const response = vm.eval(code).toJS();
             const output = takeOutput();
 
-            if (success) {
-                const value = vm.eval("$klee_result").toString();
-
+            if (response.success) {
                 return {
-                    result: output + (value === "nil" ? "" : value),
+                    result: output + response.value,
                     errorReport: []
                 };
             }
 
-            const errorClass = vm.eval(
-                "$klee_error.class.name"
-            ).toString();
-
-            const message = vm.eval(
-                "$klee_error.message"
-            ).toString();
-
-            const sourceFile = vm.eval(`
-                (
-                    $klee_error_location&.path ||
-                    (
-                        $klee_error.respond_to?(:path) ?
-                        $klee_error.path : ""
-                    )
-                ).to_s
-            `).toString();
-
-            const line = Number(vm.eval(`
-                (
-                    $klee_error_location&.lineno ||
-                    (
-                        $klee_error.respond_to?(:lineno) ?
-                        $klee_error.lineno : 1
-                    )
-                ).to_s
-            `).toString()) || 1;
-
-            const diagnostic = makeDiagnostic({
-                error_class: errorClass,
-                message,
-                source_file: sourceFile,
-                line
-            });
-
             return {
                 result: output,
-                errorReport: [diagnostic]
+                errorReport: [
+                    makeDiagnostic(response)
+                ]
             };
         }
 
