@@ -78,7 +78,7 @@ function makeDiagnostic(error) {
             ? error.error_class.toUpperCase()
             : "RUBY_ERROR",
 
-        message: error.message,
+        message: convertRubyQuotes(error.message),
         explanation: "",
 
         sourceFile,
@@ -274,7 +274,7 @@ export async function initialize(filepath, vfs) {
     } catch (error) {
         const diagnostic = {
             errorCode: "RUBY_INITIALIZATION_ERROR",
-            message: error.message,
+            message: convertRubyQuotes(error.message),
             explanation: error.stack ?? "",
             sourceFile: null,
             startLine: 1,
@@ -302,4 +302,11 @@ export async function initialize(filepath, vfs) {
             highlight
         };
     }
+}
+
+function convertRubyQuotes(text) {
+    return text.replace(
+        /(^|[\s])'([^'\n]+)'(?=$|[\s.,:;!?)}\]])/gm,
+        "$1`$2`"
+    );
 }
