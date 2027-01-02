@@ -22,7 +22,9 @@
   "dependencies": {
     "@bytecodealliance/preview1-shim": "^0.0.1",
     "@ruby/4.0-wasm-wasi": "^2.11.3",
-    "@ruby/wasm-wasi": "^2.11.3"
+    "@ruby/wasm-wasi": "^2.11.3",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   },
   "devDependencies": {
     "vite": "^8.4.6"

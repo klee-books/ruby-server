@@ -1,7 +1,7 @@
 import { RubyVM } from "@ruby/wasm-wasi";
 import { WASIShim } from "@bytecodealliance/preview1-shim";
-
 import { mountVFS } from "./vfs.js";
+import { highlight } from "./ruby-highlighter.js";
 
 async function loadRubyModule() {
     // Node.js: load the WASM binary from node_modules.
@@ -106,9 +106,7 @@ export async function initialize(filepath, vfs) {
             do: unavailable,
             say: unavailable,
 
-            highlight(source) {
-                return source;
-            }
+            highlight,
         };
     }
 
@@ -222,9 +220,7 @@ export async function initialize(filepath, vfs) {
                 return execute(line);
             },
 
-            highlight(source) {
-                return source;
-            }
+            highlight,
         };
     } catch (error) {
         const diagnostic = makeDiagnostic(error, filepath);
